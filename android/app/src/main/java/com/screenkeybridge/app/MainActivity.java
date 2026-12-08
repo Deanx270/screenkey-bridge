@@ -14,7 +14,6 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.graphics.drawable.Icon;
 import android.text.InputType;
-import android.view.Gravity;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -38,16 +37,22 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import static com.screenkeybridge.app.BridgeUi.*;
+
 public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private EditText key;
     private TextView status;
+    private TextView pageStatus;
+    private TextView connectionStatus;
+    private BridgeUi ui;
     private Button capture;
     private TextView keyboardStatus;
     private Spinner displayPicker;
     private boolean updatingDisplays;
     private boolean displaySyncPending = true;
     private boolean displaySyncInFlight;
+    private boolean keyboardSwitchPending;
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean visible;
     private final SharedPreferences.OnSharedPreferenceChangeListener pairingListener = (prefs, name) -> {
@@ -61,25 +66,45 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int)(24 * getResources().getDisplayMetrics().density);
-        layout.setPadding(pad, pad, pad, pad);
-        layout.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(this);
-        title.setText(getPackageName().endsWith(".preview") ? "ScreenKey Bridge Preview" : "ScreenKey Bridge"); title.setTextSize(26);
-        layout.addView(title);
-        TextView instructions = new TextView(this);
-        instructions.setText("On Windows, select Connect and pair a phone from the tray menu, then choose this phone. Keep ADB connected. The key is transferred automatically.");
-        layout.addView(instructions);
+        ui = new BridgeUi(this);
+        LinearLayout layout = ui.column();
+        ui.pad(layout, SECTION_GAP);
+        layout.setFocusableInTouchMode(true);
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        header.addView(logo, ui.dp(TOUCH), ui.dp(TOUCH));
+        TextView title = ui.text(getApplicationInfo().loadLabel(getPackageManager()), 26, INK, true);
+        title.setAccessibilityHeading(true);
+        LinearLayout.LayoutParams titleLayout = new LinearLayout.LayoutParams(0, -2, 1);
+        titleLayout.setMarginStart(ui.dp(INSET));
+        header.addView(title, titleLayout);
+        ui.add(layout, header, 0);
+        connectionStatus = feedback(layout, "Checking PC connection…");
+        ui.pad(connectionStatus, INSET);
+        connectionStatus.setBackground(ui.surface(PANEL, CONTROL_RADIUS, false));
+
+        LinearLayout settings = ui.column();
+        ui.add(settings, ui.text("On Windows, choose Connect and pair a phone from the tray, then select this phone. The key transfers automatically over ADB.", 14, MUTED, false), GAP);
         key = new EditText(this);
         key.setSingleLine(true); key.setHint("Windows pairing key");
         key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setText(getPreferences(MODE_PRIVATE).getString("key", ""));
         getPreferences(MODE_PRIVATE).registerOnSharedPreferenceChangeListener(pairingListener);
-        layout.addView(key);
-        TextView displayLabel = new TextView(this); displayLabel.setText("Screenshot display"); layout.addView(displayLabel);
-        displayPicker = new Spinner(this); layout.addView(displayPicker);
+        key.setMinimumHeight(ui.dp(TOUCH));
+        key.setTextColor(INK);
+        key.setHintTextColor(MUTED);
+        ui.add(settings, key, GAP);
+
+        LinearLayout screenshot = ui.column();
+        ui.pad(screenshot, INSET);
+        screenshot.setBackground(ui.surface(PANEL, PANEL_RADIUS, false));
+        ui.add(layout, screenshot, SECTION_GAP);
+        ui.heading(screenshot, "Screenshot", 0);
+        TextView displayLabel = ui.text("Display to capture", 14, MUTED, false); ui.add(screenshot, displayLabel, GAP);
+        displayPicker = picker(screenshot, displayLabel);
         List<DisplayChoice> initial = new ArrayList<>();
         initial.add(new DisplayChoice("", "All displays"));
         String savedDisplay = getPreferences(MODE_PRIVATE).getString("display", "");
@@ -96,8 +121,8 @@ public final class MainActivity extends Activity {
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
-        Button refreshDisplays = new Button(this); refreshDisplays.setText("Refresh displays"); refreshDisplays.setOnClickListener(v -> loadDisplays()); layout.addView(refreshDisplays);
-        Button addTile = new Button(this); addTile.setText("Add Quick Settings capture tile");
+        Button refreshDisplays = ui.button("Refresh displays", Action.TEXT); refreshDisplays.setOnClickListener(v -> loadDisplays(true));
+        Button addTile = ui.button("Add Quick Settings capture tile", Action.TEXT);
         addTile.setOnClickListener(v -> {
             if (Build.VERSION.SDK_INT >= 33) {
                 StatusBarManager bar = getSystemService(StatusBarManager.class);
@@ -105,49 +130,81 @@ public final class MainActivity extends Activity {
                 bar.requestAddTileService(new ComponentName(this, CaptureTile.class), tileName, Icon.createWithResource(this, R.drawable.ic_capture), getMainExecutor(),
                     result -> Toast.makeText(this, result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED || result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ? "Capture tile is available in Quick Settings." : "You can add Capture PC screen from Quick Settings edit.", Toast.LENGTH_LONG).show());
             } else Toast.makeText(this, "Open Quick Settings, tap Edit, and add Capture PC screen.", Toast.LENGTH_LONG).show();
-        }); layout.addView(addTile);
-        Button notifications = new Button(this); notifications.setText("Enable capture notifications");
+        }); ui.add(settings, addTile, GAP);
+        Button notifications = ui.button("Capture notifications", Action.TEXT);
         notifications.setOnClickListener(v -> {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 19);
-            else { Intent settings = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS); settings.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()); startActivity(settings); }
-        }); layout.addView(notifications);
-        capture = new Button(this); capture.setText("Capture PC screen");
-        layout.addView(capture);
-        status = new TextView(this); status.setText("Ready"); layout.addView(status);
-        TextView pageLabel = new TextView(this); pageLabel.setText("Save the current Edge page"); layout.addView(pageLabel);
-        Spinner pageFormat = new Spinner(this);
+            else {
+                Intent notificationSettings = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                notificationSettings.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                startActivity(notificationSettings);
+            }
+        }); ui.add(settings, notifications, 0);
+        capture = ui.button("Capture PC screen", Action.PRIMARY);
+        ui.add(screenshot, capture, GAP);
+        status = feedback(screenshot, "Saves to your gallery and clipboard.");
+        ui.add(screenshot, refreshDisplays, 0);
+
+        ui.heading(layout, "Save an Edge page", SECTION_GAP);
+        TextView formatLabel = ui.text("File format", 14, MUTED, false);
+        ui.add(layout, formatLabel, GAP);
+        Spinner pageFormat = picker(layout, formatLabel);
         ArrayAdapter<String> pageFormats = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, new String[]{"HTML", "PDF"});
         pageFormats.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item); pageFormat.setAdapter(pageFormats);
-        pageFormat.setSelection(getPreferences(MODE_PRIVATE).getInt("page_format", 0) == 1 ? 1 : 0); layout.addView(pageFormat);
-        Button savePage = new Button(this); savePage.setText("Save current Edge page to phone"); layout.addView(savePage);
+        pageFormat.setSelection(getPreferences(MODE_PRIVATE).getInt("page_format", 0) == 1 ? 1 : 0);
+        Button savePage = ui.button("Save current Edge page", Action.SECONDARY);
+        ui.add(layout, savePage, GAP);
+        pageStatus = feedback(layout, "HTML goes to Downloads. For PDF, choose Save as PDF on this phone.");
         savePage.setOnClickListener(v -> {
             String secret = key.getText().toString().trim();
-            if (!secret.matches("[0-9A-F]{64}")) { status.setText("Connect and pair this phone from the Windows tray menu first."); return; }
+            if (!secret.matches("[0-9A-F]{64}")) { pageStatus.setText("Connect and pair this phone from the Windows tray menu first."); return; }
             boolean pdf = pageFormat.getSelectedItemPosition() == 1;
             getPreferences(MODE_PRIVATE).edit().putInt("page_format", pdf ? 1 : 0).apply();
-            savePage.setEnabled(false); status.setText("Saving page from Edge…");
+            savePage.setEnabled(false); pageStatus.setText("Saving page from Edge…");
             worker.execute(() -> {
                 try {
                     String html = PageSaver.fetch(secret);
-                    if (!pdf) { PageSaver.html(this, html); runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) { status.setText("Saved HTML to Downloads/ScreenKey Bridge."); savePage.setEnabled(true); } }); }
-                    else runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) PageSaver.pdf(this, html, message -> { if (!isFinishing() && !isDestroyed()) { status.setText(message); savePage.setEnabled(true); } }); });
-                } catch (Exception e) { runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) { status.setText("Page save failed: " + e.getMessage()); savePage.setEnabled(true); } }); }
+                    if (!pdf) { PageSaver.html(this, html); runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) { pageStatus.setText("Saved HTML to Downloads/ScreenKey Bridge."); savePage.setEnabled(true); } }); }
+                    else runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) PageSaver.pdf(this, html, message -> { if (!isFinishing() && !isDestroyed()) { pageStatus.setText(message); savePage.setEnabled(true); } }); });
+                } catch (Exception e) { runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) { pageStatus.setText("Page save failed: " + e.getMessage()); savePage.setEnabled(true); } }); }
             });
         });
-        Button enable = new Button(this); enable.setText("Enable ScreenKey keyboard");
-        enable.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))); layout.addView(enable);
-        Button choose = new Button(this); choose.setText("Choose ScreenKey keyboard");
-        choose.setOnClickListener(v -> ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).showInputMethodPicker()); layout.addView(choose);
-        Button toggle = new Button(this); toggle.setText("Toggle PC / phone keyboard");
+        ui.heading(layout, "Keyboard routing", SECTION_GAP);
+        keyboardStatus = feedback(layout, "Checking keyboard routing…");
+        Button enable = ui.button("Enable ScreenKey keyboard", Action.TEXT);
+        enable.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
+        Button choose = ui.button("Choose active keyboard", Action.TEXT);
+        choose.setOnClickListener(v -> ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).showInputMethodPicker());
+        Button toggle = ui.button("Switch keyboard destination", Action.SECONDARY);
         toggle.setOnClickListener(v -> {
             String secret = key.getText().toString().trim();
-            if (!secret.matches("[0-9A-F]{64}")) { status.setText("Connect and pair this phone from the Windows tray menu first."); return; }
+            if (!secret.matches("[0-9A-F]{64}")) { keyboardStatus.setText("Connect and pair this phone from the Windows tray menu first."); return; }
             getPreferences(MODE_PRIVATE).edit().putString("key", secret).apply();
+            keyboardSwitchPending = true;
+            toggle.setEnabled(false);
+            keyboardStatus.setText("Switching keyboard destination…");
             worker.execute(() -> { try { String s = BridgeInputMethod.request(this, "toggle").getString("state"); runOnUiThread(() -> keyboardStatus.setText(modeLabel(s))); }
-                catch (Exception e) { runOnUiThread(() -> keyboardStatus.setText(connectionError(e))); } });
-        }); layout.addView(toggle);
-        keyboardStatus = new TextView(this); keyboardStatus.setText("Keyboard: checking"); layout.addView(keyboardStatus);
+                catch (Exception e) { runOnUiThread(() -> keyboardStatus.setText(connectionError(e))); }
+                finally { runOnUiThread(() -> {
+                    keyboardSwitchPending = false;
+                    toggle.setEnabled(true);
+                }); }
+            });
+        });
+        ui.add(layout, toggle, GAP);
+        ui.add(layout, enable, GAP);
+        ui.add(layout, choose, 0);
+
+        Button setup = ui.button("Show pairing and capture settings", Action.SECONDARY);
+        settings.setVisibility(View.GONE);
+        setup.setOnClickListener(v -> {
+            boolean expanded = settings.getVisibility() != View.VISIBLE;
+            settings.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            setup.setText(expanded ? "Hide pairing and capture settings" : "Show pairing and capture settings");
+        });
+        ui.add(layout, setup, SECTION_GAP);
+        ui.add(layout, settings, GAP);
         capture.setOnClickListener(v -> {
             String secret = key.getText().toString().trim();
             if (!secret.matches("[0-9A-F]{64}")) { status.setText("Connect and pair this phone from the Windows tray menu first."); return; }
@@ -163,18 +220,65 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) { status.setText(message); capture.setEnabled(true); } });
             });
         });
-        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true); scroll.addView(layout); setContentView(scroll);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(CANVAS);
+        scroll.setFillViewport(true);
+        scroll.addView(layout);
+        if (Build.VERSION.SDK_INT >= 35) {
+            scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets safe = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                        | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return insets;
+            });
+        } else {
+            getWindow().setStatusBarColor(CANVAS);
+            getWindow().setNavigationBarColor(CANVAS);
+        }
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        setContentView(scroll);
+        if (Build.VERSION.SDK_INT >= 30) {
+            int lightBars = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(lightBars, lightBars);
+        } else {
+            scroll.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+        layout.requestFocus();
         handlePcPdf(getIntent());
     }
 
+    private TextView feedback(LinearLayout parent, String message) {
+        TextView view = ui.text(message, 14, MUTED, false);
+        view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.add(parent, view, GAP);
+        return view;
+    }
+
+    private Spinner picker(LinearLayout parent, TextView label) {
+        Spinner spinner = new Spinner(this);
+        spinner.setId(View.generateViewId());
+        label.setLabelFor(spinner.getId());
+        spinner.setMinimumHeight(ui.dp(TOUCH));
+        ui.add(parent, spinner, 0);
+        return spinner;
+    }
+
+    private void showConnection(String message, boolean problem) {
+        if (message.contentEquals(connectionStatus.getText())) return;
+        connectionStatus.setText(message);
+        connectionStatus.setTextColor(problem ? ON_NOTICE : PRIMARY);
+        connectionStatus.setBackground(ui.surface(problem ? NOTICE : PANEL, CONTROL_RADIUS, false));
+        ui.pad(connectionStatus, INSET);
+    }
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); handlePcPdf(intent); }
     private void handlePcPdf(Intent intent) {
         if (intent == null || !"com.screenkeybridge.action.PRINT_PAGE".equals(intent.getAction())) return;
         String id = intent.getStringExtra("request_id"); intent.setAction(null); intent.removeExtra("request_id");
-        if (id == null || !id.matches("[A-F0-9]{32}")) { status.setText("Invalid page request."); return; }
+        if (id == null || !id.matches("[A-F0-9]{32}")) { pageStatus.setText("Invalid page request."); return; }
         String secret = getPreferences(MODE_PRIVATE).getString("key", "");
-        if (secret == null || !secret.matches("[A-F0-9]{64}")) { status.setText("Pair the phone with the PC first."); return; }
-        status.setText("Preparing PDF from the PC…");
+        if (secret == null || !secret.matches("[A-F0-9]{64}")) { pageStatus.setText("Pair the phone with the PC first."); return; }
+        pageStatus.setText("Preparing PDF from the PC…");
         worker.execute(() -> {
             try {
                 String html = PageSaver.fetch(secret, id);
@@ -183,13 +287,13 @@ public final class MainActivity extends Activity {
                     java.util.concurrent.atomic.AtomicBoolean reported = new java.util.concurrent.atomic.AtomicBoolean();
                     PageSaver.pdf(this, html, message -> {
                         if (isFinishing() || isDestroyed()) return;
-                        status.setText(message);
+                        pageStatus.setText(message);
                         if (reported.compareAndSet(false, true)) { try { worker.execute(() -> PageSaver.acknowledge(secret, id, message.startsWith("Choose Save as PDF"))); } catch (java.util.concurrent.RejectedExecutionException ignored) { } }
                     });
                 });
             } catch (Exception e) {
                 PageSaver.acknowledge(secret, id, false);
-                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) status.setText("Page save failed: " + e.getMessage()); });
+                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) pageStatus.setText("Page save failed: " + e.getMessage()); });
             }
         });
     }
@@ -209,9 +313,15 @@ public final class MainActivity extends Activity {
         displayPicker.setAdapter(adapter); displayPicker.setSelection(selected);
         updatingDisplays = false;
     }
-    private void loadDisplays() {
+    private void loadDisplays() { loadDisplays(false); }
+
+    private void loadDisplays(boolean manual) {
         String secret = key.getText().toString().trim();
-        if (!secret.matches("[0-9A-F]{64}")) return;
+        if (!secret.matches("[0-9A-F]{64}")) {
+            if (manual) status.setText("Pair this phone from the Windows tray first.");
+            return;
+        }
+        if (manual) status.setText("Refreshing displays…");
         worker.execute(() -> {
             try {
                 JSONObject response = requestDisplays(secret);
@@ -227,8 +337,9 @@ public final class MainActivity extends Activity {
                     boolean found = false; for (DisplayChoice choice : choices) if (choice.id.equals(saved)) found = true;
                     if (!found && saved != null && !saved.isEmpty()) choices.add(new DisplayChoice(saved, "Previously selected display (unavailable)"));
                     setDisplays(choices);
+                    if (manual) status.setText("Display list updated.");
                 });
-            } catch (Exception e) { runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) status.setText("Display list unavailable. Check the PC connection or refresh displays."); }); }
+            } catch (Exception e) { runOnUiThread(() -> { if (!isFinishing() && !isDestroyed() && manual) status.setText("Display list unavailable. Check the PC connection or refresh displays."); }); }
         });
     }
     private void syncDisplay(String display) {
@@ -252,8 +363,8 @@ public final class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed()) return;
                 String current = getPreferences(MODE_PRIVATE).getString("display", "");
                 displaySyncPending = !synced || !display.equals(current);
-                if (!synced) status.setText("Display selection will sync when the PC reconnects.");
-                else if (displaySyncPending) syncDisplay(current);
+
+                if (synced && displaySyncPending) syncDisplay(current);
             });
         });
     }
@@ -276,16 +387,35 @@ public final class MainActivity extends Activity {
     }
     private static String connectionError(Exception error) {
         String message = error.getMessage();
-        if (message != null && message.contains("Pairing key rejected")) return "Connection: pairing key rejected; check the key.";
-        if (message != null && message.contains("Set the pairing key")) return "Connection: enter the PC pairing key first.";
-        return "Connection: PC unavailable. Check the companion and ADB connection.";
+        if (message != null && message.contains("Pairing key rejected")) return "Pair again from the Windows tray. The PC rejected this phone’s key.";
+        if (message != null && message.contains("Set the pairing key")) return "Pair this phone from the Windows tray to get started.";
+        return "PC unavailable. Check ScreenKey Bridge on Windows and the ADB connection.";
     }
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             if (!visible) return;
             worker.execute(() -> {
-                try { String s = BridgeInputMethod.request(MainActivity.this, "state").getString("state"); runOnUiThread(() -> { if (visible) { keyboardStatus.setText(modeLabel(s)); if (displaySyncPending) syncDisplay(getPreferences(MODE_PRIVATE).getString("display", "")); } }); }
-                catch (Exception e) { runOnUiThread(() -> { if (visible) keyboardStatus.setText(connectionError(e)); }); }
+                try {
+                    String state = BridgeInputMethod.request(MainActivity.this, "state").getString("state");
+                    runOnUiThread(() -> {
+                        if (!visible) return;
+                        showConnection("PC connected", false);
+                        String label = modeLabel(state);
+                        if (!keyboardSwitchPending && !label.contentEquals(keyboardStatus.getText())) {
+                            keyboardStatus.setText(label);
+                        }
+                        if (displaySyncPending) syncDisplay(getPreferences(MODE_PRIVATE).getString("display", ""));
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> {
+                        if (!visible) return;
+                        showConnection(connectionError(e), true);
+                        String label = "Keyboard routing unavailable";
+                        if (!keyboardSwitchPending && !label.contentEquals(keyboardStatus.getText())) {
+                            keyboardStatus.setText(label);
+                        }
+                    });
+                }
                 main.postDelayed(this, 1500);
             });
         }
