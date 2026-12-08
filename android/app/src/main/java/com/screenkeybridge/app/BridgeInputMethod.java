@@ -27,6 +27,7 @@ import java.text.BreakIterator;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import static com.screenkeybridge.app.BridgeUi.*;
 
 public final class BridgeInputMethod extends InputMethodService {
     private final ExecutorService network = Executors.newSingleThreadExecutor();
@@ -47,7 +48,10 @@ public final class BridgeInputMethod extends InputMethodService {
                     String state = reply.getString("state");
                     main.post(() -> {
                         if (!ready || current != generation) return;
-                        if (status != null && android.os.SystemClock.uptimeMillis() >= noticeUntil) status.setText("Keyboard: " + state + "  •  Ctrl+Alt+F12 returns to PC");
+                        if (status != null && android.os.SystemClock.uptimeMillis() >= noticeUntil) {
+                            status.setText("phone".equals(state) ? "PC keys → Phone · Ctrl+Alt+F12 to return"
+                                    : "waiting".equals(state) ? "Waiting for a phone text field" : "PC keys → PC");
+                        }
                         InputConnection connection = getCurrentInputConnection();
                         if (connection == null) { ready = false; generation++; return; }
                         for (int i = 0; i < events.length(); i++) {
@@ -64,7 +68,7 @@ public final class BridgeInputMethod extends InputMethodService {
                         }
                     });
                 } catch (Exception e) {
-                    main.post(() -> { if (current == generation && status != null) status.setText("PC disconnected; typing returns to PC."); });
+                    main.post(() -> { if (current == generation && status != null && android.os.SystemClock.uptimeMillis() >= noticeUntil) status.setText("PC unavailable · Phone keys work locally"); });
                 }
                 main.postDelayed(() -> { if (ready && current == generation) main.post(poll); }, 350);
             });
@@ -74,28 +78,58 @@ public final class BridgeInputMethod extends InputMethodService {
     private void showNotice(String text) { noticeUntil = android.os.SystemClock.uptimeMillis() + 2500; if (status != null) status.setText(text); }
 
     @Override public View onCreateInputView() {
-        LinearLayout layout = new LinearLayout(this); layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setBackgroundColor(android.graphics.Color.rgb(225, 229, 234));
-        int pad = (int)(4 * getResources().getDisplayMetrics().density); layout.setPadding(pad, pad, pad, pad);
-        status = new TextView(this); status.setText("ScreenKey Bridge keyboard"); layout.addView(status);
-        LinearLayout controls = new LinearLayout(this); controls.setOrientation(LinearLayout.HORIZONTAL);
-        Button toggle = new Button(this); toggle.setText("Toggle PC / phone keyboard");
-        toggle.setOnClickListener(v -> network.execute(() -> {
-            try { request("toggle"); } catch (Exception ignored) { main.post(() -> status.setText("Could not reach the PC.")); }
-        })); controls.addView(toggle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        Button change = new Button(this); change.setText("Choose another keyboard");
-        change.setOnClickListener(v -> ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).showInputMethodPicker());
-        controls.addView(change, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)); layout.addView(controls);
-        touchKeyboard = new TouchKeyboard(this, this::getCurrentInputConnection, this::getCurrentInputEditorInfo, () -> {
+        BridgeUi ui = new BridgeUi(this);
+        LinearLayout layout = ui.column();
+        layout.setBackgroundColor(CANVAS);
+        ui.pad(layout, SMALL_GAP);
+        status = ui.text("ScreenKey keyboard", 13, MUTED, true);
+        status.setPadding(ui.dp(GAP), ui.dp(SMALL_GAP), ui.dp(GAP), 0);
+        ui.add(layout, status, 0);
+        LinearLayout controls = new LinearLayout(this);
+        controls.setBaselineAligned(false);
+        Button toggle = ui.button("Routing", Action.SECONDARY);
+        toggle.setContentDescription("Switch keyboard routing");
+        toggle.setOnClickListener(v -> {
+            toggle.setEnabled(false);
+            showNotice("Switching routing…");
+            network.execute(() -> {
+                String message;
+                try {
+                    String state = request("toggle").getString("state");
+                    message = "pc".equals(state) ? "PC keys → PC" : "Open a phone text field to route PC keys";
+                } catch (Exception ignored) { message = "Could not switch routing. Check the PC connection."; }
+                String result = message;
+                main.post(() -> { showNotice(result); toggle.setEnabled(true); });
+            });
+        });
+        addToolbarButton(ui, controls, toggle);
+        Button pasteButton = ui.button("Paste", Action.SECONDARY);
+        pasteButton.setOnClickListener(v -> {
             InputConnection c = getCurrentInputConnection();
             if (c != null && !paste(this, c, getCurrentInputEditorInfo())) showNotice("This phone app did not accept paste.");
         });
-        touchKeyboard.setEditor(getCurrentInputEditorInfo()); layout.addView(touchKeyboard); return layout;
+        addToolbarButton(ui, controls, pasteButton);
+        Button change = ui.button("Keyboards", Action.SECONDARY);
+        change.setContentDescription("Choose another keyboard");
+        change.setOnClickListener(v -> ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).showInputMethodPicker());
+        addToolbarButton(ui, controls, change);
+        ui.add(layout, controls, SMALL_GAP);
+        touchKeyboard = new TouchKeyboard(this, this::getCurrentInputConnection, this::getCurrentInputEditorInfo);
+        touchKeyboard.setEditor(getCurrentInputEditorInfo());
+        ui.add(layout, touchKeyboard, SMALL_GAP);
+        return layout;
+    }
+
+    private void addToolbarButton(BridgeUi ui, LinearLayout toolbar, Button button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMarginStart(ui.dp(KEY_EDGE));
+        params.setMarginEnd(ui.dp(KEY_EDGE));
+        toolbar.addView(button, params);
     }
 
     @Override public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
-        if (touchKeyboard != null) touchKeyboard.setEditor(info);
+        if (touchKeyboard != null && !restarting) touchKeyboard.setEditor(info);
         generation++; ready = getCurrentInputConnection() != null && !getPackageName().equals(info.packageName);
         if (ready) main.post(poll);
     }

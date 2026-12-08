@@ -23,11 +23,17 @@ final class BridgeUi {
     static final int NOTICE = 0xfff0e5d4;
     static final int ON_NOTICE = 0xff623e24;
     static final int GAP = 8;
+    static final int SMALL_GAP = 4;
     static final int INSET = 16;
     static final int SECTION_GAP = 24;
     static final int CONTROL_RADIUS = 8;
     static final int PANEL_RADIUS = 16;
     static final int TOUCH = 48;
+    static final int KEY_HEIGHT = 48;
+    static final int NUMBER_KEY_HEIGHT = 40;
+    static final int KEY_EDGE = 2;
+    static final int ON_LIGHT_RIPPLE = 0x33204c3b;
+    static final int ON_DARK_RIPPLE = 0x33ffffff;
 
     enum Action { PRIMARY, SECONDARY, TEXT }
 
@@ -85,7 +91,8 @@ final class BridgeUi {
         button.setMinHeight(dp(TOUCH));
         button.setMinimumHeight(dp(TOUCH));
         button.setGravity((action == Action.TEXT ? Gravity.START : Gravity.CENTER_HORIZONTAL) | Gravity.CENTER_VERTICAL);
-        button.setPadding(dp(INSET), dp(GAP), dp(INSET), dp(GAP));
+        int horizontal = action == Action.TEXT ? 0 : dp(INSET);
+        button.setPadding(horizontal, dp(GAP), horizontal, dp(GAP));
         button.setStateListAnimator(null);
         boolean primary = action == Action.PRIMARY;
         button.setTextColor(new ColorStateList(
@@ -96,8 +103,16 @@ final class BridgeUi {
         states.addState(new int[]{-android.R.attr.state_enabled}, surface(PANEL, CONTROL_RADIUS, false));
         states.addState(new int[]{android.R.attr.state_focused}, surface(primary ? PRIMARY : PANEL, CONTROL_RADIUS, true));
         states.addState(new int[]{}, surface(fill, CONTROL_RADIUS, action == Action.SECONDARY));
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(primary ? 0x33ffffff : 0x33204c3b),
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(primary ? ON_DARK_RIPPLE : ON_LIGHT_RIPPLE),
                 states, surface(ON_PRIMARY, CONTROL_RADIUS, false)));
         return button;
+    }
+
+    void styleKey(TextView key, boolean modifier, boolean active) {
+        key.setTextColor(active ? ON_PRIMARY : INK);
+        key.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(active ? ON_DARK_RIPPLE : ON_LIGHT_RIPPLE),
+                surface(active ? PRIMARY : modifier ? PANEL : FIELD, CONTROL_RADIUS, false),
+                surface(ON_PRIMARY, CONTROL_RADIUS, false)));
     }
 }

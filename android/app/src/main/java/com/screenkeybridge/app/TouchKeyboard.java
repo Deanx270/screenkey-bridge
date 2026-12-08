@@ -1,9 +1,8 @@
 package com.screenkeybridge.app;
 
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
+import android.view.HapticFeedbackConstants;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -13,6 +12,10 @@ import android.view.inputmethod.InputConnection;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
+
+import static com.screenkeybridge.app.BridgeUi.*;
 
 /** A small local keyboard; touch input goes directly to the focused Android editor. */
 final class TouchKeyboard extends LinearLayout {
@@ -20,15 +23,21 @@ final class TouchKeyboard extends LinearLayout {
     interface EditorProvider { EditorInfo get(); }
     private final ConnectionProvider connection;
     private final EditorProvider editor;
-    private final Runnable paste;
+
     private boolean symbols;
-    private boolean shifted;
+    private enum Shift { OFF, ONCE, LOCKED }
+    private static final long DOUBLE_TAP_MS = 350;
+    private Shift shift = Shift.OFF;
+    private long lastShiftTap;
+    private final List<TextView> letters = new ArrayList<>();
+    private TextView shiftKey;
+    private final BridgeUi ui;
     private final int keyHeight;
 
-    TouchKeyboard(Context context, ConnectionProvider connection, EditorProvider editor, Runnable paste) {
+    TouchKeyboard(Context context, ConnectionProvider connection, EditorProvider editor) {
         super(context);
-        this.connection = connection; this.editor = editor; this.paste = paste;
-        keyHeight = (int)(46 * getResources().getDisplayMetrics().density);
+        this.connection = connection; this.editor = editor;
+        ui = new BridgeUi(context); keyHeight = ui.dp(KEY_HEIGHT);
         setOrientation(VERTICAL);
         rebuild();
     }
@@ -36,11 +45,13 @@ final class TouchKeyboard extends LinearLayout {
     void setEditor(EditorInfo info) {
         int type = info == null ? 0 : info.inputType & InputType.TYPE_MASK_CLASS;
         symbols = type == InputType.TYPE_CLASS_NUMBER || type == InputType.TYPE_CLASS_PHONE || type == InputType.TYPE_CLASS_DATETIME;
-        shifted = false; rebuild();
+        shift = Shift.OFF; lastShiftTap = 0; rebuild();
     }
 
     private void rebuild() {
         removeAllViews();
+        letters.clear();
+        shiftKey = null;
         addRow("1234567890", false);
         if (symbols) {
             addRow("@#$%&-+()", true);
@@ -50,20 +61,21 @@ final class TouchKeyboard extends LinearLayout {
             addRow("asdfghjkl", true);
         }
         LinearLayout third = row();
-        if (symbols) addKey(third, "ABC", "Switch to letters", "mode", 1.5f, () -> { symbols = false; shifted = false; rebuild(); });
-        else addKey(third, shifted ? "⇧●" : "⇧", "Shift", "shift", 1.5f, () -> { shifted = !shifted; rebuild(); });
+        if (symbols) spacer(third, 1.5f);
+        else shiftKey = addKey(third, "⇧", "Shift off", "shift", 1.5f, this::tapShift);
         String chars = symbols ? "[]=<>_\\" : "zxcvbnm";
         for (int i = 0; i < chars.length(); i++) addCharacter(third, String.valueOf(chars.charAt(i)));
         addKey(third, "⌫", "Backspace", "backspace", 1.5f, this::backspace);
         addView(third);
         LinearLayout bottom = row();
-        addKey(bottom, symbols ? "ABC" : "?123", symbols ? "Switch to letters" : "Switch to symbols", "mode_bottom", 1.4f, () -> { symbols = !symbols; shifted = false; rebuild(); });
+        addKey(bottom, symbols ? "ABC" : "?123", symbols ? "Switch to letters" : "Switch to symbols", "mode_bottom", 1.4f, () -> { symbols = !symbols; shift = Shift.OFF; lastShiftTap = 0; rebuild(); });
         addCharacter(bottom, ",");
-        addKey(bottom, "space", "Space", "space", 3.3f, () -> commit(" "));
+        addKey(bottom, "Space", "Space", "space", 4.5f, () -> commit(" "));
         addCharacter(bottom, ".");
-        addKey(bottom, "Paste", "Paste from phone clipboard", "paste", 1.2f, paste);
+
         addKey(bottom, "↵", "Enter", "enter", 1.4f, this::enter);
         addView(bottom);
+        updateShift();
     }
 
     private void addRow(String characters, boolean inset) {
@@ -73,25 +85,80 @@ final class TouchKeyboard extends LinearLayout {
         if (inset) spacer(line, .5f);
         addView(line);
     }
-    private LinearLayout row() { LinearLayout line = new LinearLayout(getContext()); line.setOrientation(HORIZONTAL); return line; }
+    private LinearLayout row() {
+        LinearLayout line = new LinearLayout(getContext());
+        line.setBaselineAligned(false);
+        return line;
+    }
     private void spacer(LinearLayout row, float weight) { row.addView(new View(getContext()), new LayoutParams(0, keyHeight, weight)); }
+    private void tapShift() {
+        long now = SystemClock.uptimeMillis();
+        if (shift == Shift.LOCKED) {
+            shift = Shift.OFF;
+        } else if (shift == Shift.ONCE) {
+            shift = now - lastShiftTap <= DOUBLE_TAP_MS ? Shift.LOCKED : Shift.OFF;
+        } else {
+            shift = Shift.ONCE;
+            lastShiftTap = now;
+        }
+        updateShift();
+    }
+
+    private void updateShift() {
+        for (TextView key : letters) {
+            String lower = key.getTag().toString().substring("char_".length());
+            String label = shift == Shift.OFF ? lower : lower.toUpperCase(Locale.ROOT);
+            key.setText(label);
+            key.setContentDescription(label);
+        }
+        if (shiftKey != null) {
+            shiftKey.setText(shift == Shift.LOCKED ? "⇪" : "⇧");
+            shiftKey.setContentDescription(shift == Shift.LOCKED ? "Caps Lock on"
+                    : shift == Shift.ONCE ? "Shift on" : "Shift off");
+            shiftKey.setSelected(shift != Shift.OFF);
+            ui.styleKey(shiftKey, true, shift != Shift.OFF);
+        }
+    }
+
     private void addCharacter(LinearLayout row, String value) {
-        String shown = shifted && !symbols ? value.toUpperCase(Locale.ROOT) : value;
-        addKey(row, shown, shown, "char_" + value, 1, () -> {
-            commit(shown);
-            if (shifted && !symbols) { shifted = false; rebuild(); }
+        boolean letter = !symbols && Character.isLetter(value.charAt(0));
+        TextView key = addKey(row, value, value, "char_" + value, 1, () -> {
+            String text = letter && shift != Shift.OFF ? value.toUpperCase(Locale.ROOT) : value;
+            if (commit(text) && letter && shift == Shift.ONCE) {
+                shift = Shift.OFF;
+                updateShift();
+            }
         });
+        if (letter) letters.add(key);
     }
-    private void addKey(LinearLayout row, String label, String description, String tag, float weight, Runnable action) {
-        TextView key = new TextView(getContext()); key.setText(label); key.setTextColor(Color.rgb(28, 32, 38));
-        key.setTextSize(label.length() > 3 ? 13 : 19); key.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-        key.setGravity(Gravity.CENTER); key.setContentDescription(description); key.setTag(tag); key.setFocusable(true); key.setClickable(true);
-        GradientDrawable bg = new GradientDrawable(); bg.setColor(Color.WHITE); bg.setCornerRadius(6 * getResources().getDisplayMetrics().density); key.setBackground(bg);
-        LayoutParams params = new LayoutParams(0, keyHeight, weight);
-        int gap = Math.max(1, (int)(2 * getResources().getDisplayMetrics().density)); params.setMargins(gap, gap, gap, gap);
-        key.setOnClickListener(v -> action.run()); row.addView(key, params);
+
+    private TextView addKey(LinearLayout row, String label, String description, String tag, float weight, Runnable action) {
+        TextView key = ui.text(label, label.length() > 3 ? 13 : 20, INK, false);
+        key.setGravity(Gravity.CENTER);
+        key.setContentDescription(description);
+        key.setTag(tag);
+        key.setFocusable(true);
+        key.setClickable(true);
+        ui.styleKey(key, !tag.startsWith("char_"), false);
+        int height = tag.matches("char_[0-9]") ? ui.dp(NUMBER_KEY_HEIGHT) : keyHeight;
+        LayoutParams params = new LayoutParams(0, height, weight);
+        int gap = ui.dp(KEY_EDGE);
+        params.setMargins(gap, gap, gap, gap);
+        key.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            }
+            return false;
+        });
+        key.setOnClickListener(v -> action.run());
+        row.addView(key, params);
+        return key;
     }
-    private void commit(String text) { InputConnection c = connection.get(); if (c != null) c.commitText(text, 1); }
+
+    private boolean commit(String text) {
+        InputConnection c = connection.get();
+        return c != null && c.commitText(text, 1);
+    }
     private void backspace() {
         InputConnection c = connection.get(); if (c == null) return;
         c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)); c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL));

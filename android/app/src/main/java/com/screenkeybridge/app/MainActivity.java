@@ -68,7 +68,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         ui = new BridgeUi(this);
         LinearLayout layout = ui.column();
-        ui.pad(layout, SECTION_GAP);
+        layout.setPadding(ui.dp(INSET), ui.dp(SECTION_GAP), ui.dp(INSET), ui.dp(SECTION_GAP));
         layout.setFocusableInTouchMode(true);
         android.widget.ImageView logo = new android.widget.ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
@@ -144,7 +144,7 @@ public final class MainActivity extends Activity {
         capture = ui.button("Capture PC screen", Action.PRIMARY);
         ui.add(screenshot, capture, GAP);
         status = feedback(screenshot, "Saves to your gallery and clipboard.");
-        ui.add(screenshot, refreshDisplays, 0);
+        ui.add(screenshot, refreshDisplays, SMALL_GAP);
 
         ui.heading(layout, "Save an Edge page", SECTION_GAP);
         TextView formatLabel = ui.text("File format", 14, MUTED, false);
@@ -193,7 +193,7 @@ public final class MainActivity extends Activity {
             });
         });
         ui.add(layout, toggle, GAP);
-        ui.add(layout, enable, GAP);
+        ui.add(layout, enable, SMALL_GAP);
         ui.add(layout, choose, 0);
 
         Button setup = ui.button("Show pairing and capture settings", Action.SECONDARY);

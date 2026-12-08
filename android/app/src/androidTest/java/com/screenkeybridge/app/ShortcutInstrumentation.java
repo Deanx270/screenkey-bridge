@@ -52,26 +52,32 @@ public final class ShortcutInstrumentation extends Instrumentation {
             require((Boolean)deliver.invoke(null, connection, "<ctrl:backspace>") && "".equals(committed[0]), "Ctrl+Backspace deletes selection");
             require((Boolean)deliver.invoke(null, connection, "<ctrl:z>") && keys.size() == 2 && keys.get(0).getKeyCode() == KeyEvent.KEYCODE_Z && keys.get(0).isCtrlPressed(), "Ctrl+Z forwards control modifier");
             typed.setLength(0); keys.clear();
-            final int[] pasteClicks = {0};
             final Throwable[] keyboardError = {null};
             runOnMainSync(() -> {
                 try {
                     EditorInfo info = new EditorInfo();
-                    TouchKeyboard keyboard = new TouchKeyboard(getTargetContext(), () -> connection, () -> info, () -> pasteClicks[0]++);
+                    TouchKeyboard keyboard = new TouchKeyboard(getTargetContext(), () -> connection, () -> info);
                     require(keyboard.findViewWithTag("char_q").performClick(), "Touch Q");
                     require(keyboard.findViewWithTag("shift").performClick(), "Touch shift");
                     require(keyboard.findViewWithTag("char_q").performClick(), "Touch shifted Q");
+                    require(keyboard.findViewWithTag("char_q").performClick(), "One-shot shift resets");
+                    android.view.View shift = keyboard.findViewWithTag("shift");
+                    require(shift.performClick() && shift.performClick(), "Double-tap the same Shift key");
+                    require("Caps Lock on".contentEquals(shift.getContentDescription()), "Caps Lock is announced");
+                    require(keyboard.findViewWithTag("char_q").performClick(), "Caps Lock first letter");
+                    require(keyboard.findViewWithTag("char_w").performClick(), "Caps Lock persists");
+                    require(shift.performClick(), "Turn off Caps Lock");
+                    require(keyboard.findViewWithTag("char_e").performClick(), "Lowercase after Caps Lock");
                     require(keyboard.findViewWithTag("mode_bottom").performClick(), "Touch symbols");
                     require(keyboard.findViewWithTag("char_@").performClick(), "Touch symbol");
                     require(keyboard.findViewWithTag("space").performClick(), "Touch space");
                     require(keyboard.findViewWithTag("backspace").performClick(), "Touch backspace");
-                    require(keyboard.findViewWithTag("paste").performClick(), "Touch paste");
                     require(keyboard.findViewWithTag("enter").performClick(), "Touch enter");
                 } catch (Throwable t) { keyboardError[0] = t; }
             });
             if (keyboardError[0] != null) throw keyboardError[0];
-            require("qQ@ ".equals(typed.toString()), "Touch keyboard text and shift");
-            require(pasteClicks[0] == 1 && keys.size() == 4 && keys.get(0).getKeyCode() == KeyEvent.KEYCODE_DEL && keys.get(2).getKeyCode() == KeyEvent.KEYCODE_ENTER, "Touch keyboard editing keys");
+            require("qQqQWe@ ".equals(typed.toString()), "Touch keyboard text and shift");
+            require(keys.size() == 4 && keys.get(0).getKeyCode() == KeyEvent.KEYCODE_DEL && keys.get(2).getKeyCode() == KeyEvent.KEYCODE_ENTER, "Touch keyboard editing keys");
             if (checkClipboard) {
                 Context context = getTargetContext();
                 ClipboardManager manager = (ClipboardManager)context.getSystemService(Context.CLIPBOARD_SERVICE);
