@@ -70,13 +70,18 @@ public final class ShortcutInstrumentation extends Instrumentation {
                     require(keyboard.findViewWithTag("char_e").performClick(), "Lowercase after Caps Lock");
                     require(keyboard.findViewWithTag("mode_bottom").performClick(), "Touch symbols");
                     require(keyboard.findViewWithTag("char_@").performClick(), "Touch symbol");
+                    require(keyboard.findViewWithTag("symbol_page").performClick(), "Open additional symbols");
+                    require(keyboard.findViewWithTag("char_€").performClick(), "Enter currency symbol");
+                    require(keyboard.findViewWithTag("char_π").performClick(), "Enter math symbol");
+                    require(keyboard.findViewWithTag("symbol_page").performClick(), "Return to first symbols page");
+                    require(keyboard.findViewWithTag("char_@") != null, "First symbols page restored");
                     require(keyboard.findViewWithTag("space").performClick(), "Touch space");
                     require(keyboard.findViewWithTag("backspace").performClick(), "Touch backspace");
                     require(keyboard.findViewWithTag("enter").performClick(), "Touch enter");
                 } catch (Throwable t) { keyboardError[0] = t; }
             });
             if (keyboardError[0] != null) throw keyboardError[0];
-            require("qQqQWe@ ".equals(typed.toString()), "Touch keyboard text and shift");
+            require("qQqQWe@€π ".equals(typed.toString()), "Touch keyboard text, shift, and symbol pages");
             require(keys.size() == 4 && keys.get(0).getKeyCode() == KeyEvent.KEYCODE_DEL && keys.get(2).getKeyCode() == KeyEvent.KEYCODE_ENTER, "Touch keyboard editing keys");
             if (checkClipboard) {
                 Context context = getTargetContext();

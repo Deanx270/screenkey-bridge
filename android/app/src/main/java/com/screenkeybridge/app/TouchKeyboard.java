@@ -6,7 +6,9 @@ import android.view.HapticFeedbackConstants;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.LinearLayout;
@@ -25,6 +27,7 @@ final class TouchKeyboard extends LinearLayout {
     private final EditorProvider editor;
 
     private boolean symbols;
+    private boolean moreSymbols;
     private enum Shift { OFF, ONCE, LOCKED }
     private static final long DOUBLE_TAP_MS = 350;
     private Shift shift = Shift.OFF;
@@ -33,6 +36,21 @@ final class TouchKeyboard extends LinearLayout {
     private TextView shiftKey;
     private final BridgeUi ui;
     private final int keyHeight;
+    private static final long DELETE_REPEAT_MS = 65;
+    private View heldBackspace;
+    private InputConnection heldEditor;
+    private boolean repeatedDelete;
+    private final Runnable repeatDelete = new Runnable() {
+        @Override public void run() {
+            if (heldBackspace == null || !heldBackspace.isShown() || heldEditor != connection.get()) {
+                stopDeleteRepeat();
+                return;
+            }
+            repeatedDelete = true;
+            backspace(heldEditor);
+            postDelayed(this, DELETE_REPEAT_MS);
+        }
+    };
 
     TouchKeyboard(Context context, ConnectionProvider connection, EditorProvider editor) {
         super(context);
@@ -45,30 +63,43 @@ final class TouchKeyboard extends LinearLayout {
     void setEditor(EditorInfo info) {
         int type = info == null ? 0 : info.inputType & InputType.TYPE_MASK_CLASS;
         symbols = type == InputType.TYPE_CLASS_NUMBER || type == InputType.TYPE_CLASS_PHONE || type == InputType.TYPE_CLASS_DATETIME;
+        moreSymbols = false;
         shift = Shift.OFF; lastShiftTap = 0; rebuild();
     }
 
     private void rebuild() {
+        stopDeleteRepeat();
         removeAllViews();
         letters.clear();
         shiftKey = null;
         addRow("1234567890", false);
         if (symbols) {
-            addRow("@#$%&-+()", true);
-            addRow("*/\"':;!?", true);
+            addRow(moreSymbols ? "~`|•√π÷×§Δ" : "@#$%&-+()", !moreSymbols);
+            addRow(moreSymbols ? "£¢€¥^°={}\\" : "*/\"':;!?", !moreSymbols);
         } else {
             addRow("qwertyuiop", false);
             addRow("asdfghjkl", true);
         }
         LinearLayout third = row();
-        if (symbols) spacer(third, 1.5f);
+        if (symbols) {
+            addKey(third, moreSymbols ? "1/2" : "2/2",
+                    moreSymbols ? "Show first symbols page" : "Show more symbols",
+                    "symbol_page", 1.5f, () -> { moreSymbols = !moreSymbols; rebuild(); });
+        }
         else shiftKey = addKey(third, "⇧", "Shift off", "shift", 1.5f, this::tapShift);
-        String chars = symbols ? "[]=<>_\\" : "zxcvbnm";
+        String chars = !symbols ? "zxcvbnm" : moreSymbols ? "©®™✓[]%" : "[]=<>_\\";
         for (int i = 0; i < chars.length(); i++) addCharacter(third, String.valueOf(chars.charAt(i)));
-        addKey(third, "⌫", "Backspace", "backspace", 1.5f, this::backspace);
+        TextView delete = addKey(third, "⌫", "Backspace", "backspace", 1.5f, () -> backspace(connection.get()));
+        delete.setOnTouchListener(this::onBackspaceTouch);
         addView(third);
         LinearLayout bottom = row();
-        addKey(bottom, symbols ? "ABC" : "?123", symbols ? "Switch to letters" : "Switch to symbols", "mode_bottom", 1.4f, () -> { symbols = !symbols; shift = Shift.OFF; lastShiftTap = 0; rebuild(); });
+        addKey(bottom, symbols ? "ABC" : "?123", symbols ? "Switch to letters" : "Switch to symbols", "mode_bottom", 1.4f, () -> {
+            symbols = !symbols;
+            moreSymbols = false;
+            shift = Shift.OFF;
+            lastShiftTap = 0;
+            rebuild();
+        });
         addCharacter(bottom, ",");
         addKey(bottom, "Space", "Space", "space", 4.5f, () -> commit(" "));
         addCharacter(bottom, ".");
@@ -159,9 +190,52 @@ final class TouchKeyboard extends LinearLayout {
         InputConnection c = connection.get();
         return c != null && c.commitText(text, 1);
     }
-    private void backspace() {
-        InputConnection c = connection.get(); if (c == null) return;
-        c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)); c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL));
+    private boolean onBackspaceTouch(View key, MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                stopDeleteRepeat();
+                repeatedDelete = false;
+                heldBackspace = key;
+                heldEditor = connection.get();
+                key.setPressed(true);
+                key.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (heldEditor != null) postDelayed(repeatDelete, ViewConfiguration.getLongPressTimeout());
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (event.getX() < 0 || event.getX() >= key.getWidth()
+                        || event.getY() < 0 || event.getY() >= key.getHeight()) stopDeleteRepeat();
+                return true;
+            case MotionEvent.ACTION_UP:
+                boolean click = heldBackspace == key && !repeatedDelete && heldEditor == connection.get();
+                stopDeleteRepeat();
+                if (click) key.performClick();
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_POINTER_UP:
+                stopDeleteRepeat();
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    void stopDeleteRepeat() {
+        removeCallbacks(repeatDelete);
+        if (heldBackspace != null) heldBackspace.setPressed(false);
+        heldBackspace = null;
+        heldEditor = null;
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        stopDeleteRepeat();
+        super.onDetachedFromWindow();
+    }
+
+    private void backspace(InputConnection c) {
+        if (c == null) return;
+        c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
+        c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL));
     }
     private void enter() {
         InputConnection c = connection.get(); if (c == null) return;

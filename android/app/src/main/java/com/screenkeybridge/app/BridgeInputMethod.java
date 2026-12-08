@@ -134,9 +134,14 @@ public final class BridgeInputMethod extends InputMethodService {
         if (ready) main.post(poll);
     }
     @Override public void onFinishInput() {
+        if (touchKeyboard != null) touchKeyboard.stopDeleteRepeat();
         ready = false; generation++;
         network.execute(() -> { try { request("unready"); } catch (Exception ignored) {} });
         super.onFinishInput();
+    }
+    @Override public void onFinishInputView(boolean finishingInput) {
+        if (touchKeyboard != null) touchKeyboard.stopDeleteRepeat();
+        super.onFinishInputView(finishingInput);
     }
     @Override public void onDestroy() { ready = false; generation++; try { super.onDestroy(); } finally { network.shutdown(); } }
 

@@ -101,7 +101,7 @@ public final class MainActivity extends Activity {
         LinearLayout screenshot = ui.column();
         ui.pad(screenshot, INSET);
         screenshot.setBackground(ui.surface(PANEL, PANEL_RADIUS, false));
-        ui.add(layout, screenshot, SECTION_GAP);
+        ui.add(layout, screenshot, INSET);
         ui.heading(screenshot, "Screenshot", 0);
         TextView displayLabel = ui.text("Display to capture", 14, MUTED, false); ui.add(screenshot, displayLabel, GAP);
         displayPicker = picker(screenshot, displayLabel);
@@ -204,7 +204,7 @@ public final class MainActivity extends Activity {
             setup.setText(expanded ? "Hide pairing and capture settings" : "Show pairing and capture settings");
         });
         ui.add(layout, setup, SECTION_GAP);
-        ui.add(layout, settings, GAP);
+        ui.add(layout, settings, 0);
         capture.setOnClickListener(v -> {
             String secret = key.getText().toString().trim();
             if (!secret.matches("[0-9A-F]{64}")) { status.setText("Connect and pair this phone from the Windows tray menu first."); return; }
